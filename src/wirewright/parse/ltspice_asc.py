@@ -208,10 +208,17 @@ def _recover_nets(sch: Schematic) -> None:
             uf.find(pos)
             component_pins.append((c, pin_name, pos))
 
+    # An unsplit crossover has no junction. A pin, flag or wire endpoint
+    # at the intersection makes it an explicit connection.
+    contacts = {pos for _, _, pos in component_pins}
+    contacts.update((flag.x, flag.y) for flag in sch.flags)
+    for w in sch.wires:
+        contacts.update(((w.x1, w.y1), (w.x2, w.y2)))
     for w in sch.wires:
         pts = _wire_lattice_points(w)
         for q in pts[1:]:
-            uf.union(pts[0], q)
+            if q in contacts:
+                uf.union(pts[0], q)
 
     for fl in sch.flags:
         uf.find((fl.x, fl.y))

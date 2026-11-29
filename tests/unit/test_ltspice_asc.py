@@ -137,3 +137,19 @@ def test_conflicting_flag_names_warn_first_wins() -> None:
     # First flag (alpha at (80, 80)) wins for the connected component.
     assert "alpha" in r1.pins.values()
     assert any("alpha" in str(rec.message) and "beta" in str(rec.message) for rec in w)
+
+
+def test_crossing_needs_a_junction_to_join_wires() -> None:
+    header = "Version 4\nSHEET 1 880 680\n"
+    body = (
+        "WIRE 16 96 96 96\n"
+        "WIRE 96 96 96 -32\n"
+        "FLAG 16 16 signal\n"
+        "SYMBOL res 0 0 R0\nSYMATTR InstName R1\nSYMATTR Value 10k\n"
+    )
+    crossover = parse_asc_text(header + "WIRE 16 16 160 16\n" + body)
+    pins = crossover.component_by_ref("R1").pins
+    assert pins["1"] != pins["2"]
+
+    junction = parse_asc_text(header + "WIRE 16 16 96 16\nWIRE 96 16 160 16\n" + body)
+    assert junction.component_by_ref("R1").pins == {"1": "signal", "2": "signal"}
