@@ -4,13 +4,18 @@
 
 ## Overview
 
-Parses a SPICE / LTspice netlist file into a `Schematic` IR with components and nets populated. Component coordinates and orientations are left as `None` for the placer to fill in.
+Parses a SPICE / LTspice netlist file into a `Schematic` IR with components and nets populated.
+Component coordinates and orientations are left as `None` for the placer to fill in.
 
 ## Scope
 
-In scope: SPICE element cards (R, C, L, D, Q, M, V, I, B, E, F, G, H, X), `.SUBCKT`/`.ENDS`, `.PARAM`, `.MODEL`, `.OPTIONS`, comments, `+` line continuations. LTspice-specific directives (`.tran`, `.ac`, `.dc`, `.lib`, `.include`, `.meas`) preserved as raw `Schematic.directives`.
+In scope: SPICE element cards (R, C, L, D, Q, M, V, I, B, E, F, G, H, X), `.SUBCKT`/`.ENDS`,
+`.PARAM`, `.MODEL`, `.OPTIONS`, comments, `+` line continuations. LTspice-specific directives
+(`.tran`, `.ac`, `.dc`, `.lib`, `.include`, `.meas`) preserved as raw `Schematic.directives`.
 
-Out of scope for v0.1: hierarchy preservation (subcircuits are flattened), parameter expression evaluation (passed through as opaque strings), `.MODEL` resolution (recorded but not used by the placer), bus/vector syntax.
+Out of scope for v0.1: hierarchy preservation (subcircuits are flattened), parameter expression
+evaluation (passed through as opaque strings), `.MODEL` resolution (recorded but not used by the
+placer), bus/vector syntax.
 
 ## Supported element types
 
@@ -34,9 +39,12 @@ Out of scope for v0.1: hierarchy preservation (subcircuits are flattened), param
 
 ### v0.1 limitations
 
-- 4-node Q cards (BJTs with explicit substrate node) raise `ParseError`. Use the 3-node form `Q<ref> nc nb ne <model>`.
-- Local `.MODEL` declarations inside `.SUBCKT` bodies raise `ParseError`. Declare models at top level.
-- LED/Zener/Schottky discrimination from `.MODEL D(...)` parameters is deferred; every `D` card maps to symbol `diode` regardless of model parameters.
+- 4-node Q cards (BJTs with explicit substrate node) raise `ParseError`. Use the 3-node form
+  `Q<ref> nc nb ne <model>`.
+- Local `.MODEL` declarations inside `.SUBCKT` bodies raise `ParseError`. Declare models at top
+  level.
+- LED/Zener/Schottky discrimination from `.MODEL D(...)` parameters is deferred; every `D` card maps
+  to symbol `diode` regardless of model parameters.
 
 ## IR pin names per element
 
@@ -68,7 +76,7 @@ previous logical line. Continuations are joined with a single space before
 tokenization. This is the SPICE convention and is required for behavioral
 sources and any other element whose value spans multiple lines.
 
-```
+```text
 B_GATE GATE 0 V=5*(
 + (time>=0 & time<50m) +
 + (time>=500m & time<600m))
@@ -76,7 +84,7 @@ B_GATE GATE 0 V=5*(
 
 becomes one logical line equivalent to:
 
-```
+```text
 B_GATE GATE 0 V=5*( (time>=0 & time<50m) + (time>=500m & time<600m))
 ```
 
@@ -84,42 +92,62 @@ before parsing. Comment lines (`*`) are skipped *before* continuation joining,
 so a `*` between continuations does not break the chain. Blank lines do break
 the chain.
 
-## Subcircuit handling (v0.1: flatten)
+## Subcircuit handling
 
-When the parser encounters `X<ref> n1 ... nN <subckt_name>`, it:
+A leaf subcircuit with formal ports `In+ In- V+ V- OUT` in that order uses LTspice's
+`OpAmps/opamp2` symbol. The match ignores case. The symbol displays the instance name without
+the SPICE `X` prefix. The ASC includes the model body as a multiline SPICE directive.
+
+For other subcircuits the parser inlines each instance using the following steps.
 
 1. Looks up the `.SUBCKT` definition by name.
-2. Constructs a namespace prefix from `ref[1:] + "."` — i.e., the leading `X` is stripped, then a dot is appended (e.g. `XU2` → `U2.`, `XU_SQR` → `U_SQR.`).
-3. Renames every internal subckt component reference and internal net by prepending the prefix (`R5` inside the subckt → `U2.R5`; internal net `n001` → `U2.n001`).
-4. Maps subckt external port nets to the call-site nets (port `IN+` → call-site arg 1, etc.). The literal nets `0` and `gnd` are normalized to `0` regardless of the namespace.
+2. Constructs a namespace prefix from `ref[1:] + "."` — i.e., the leading `X` is stripped, then a
+   dot is appended (e.g. `XU2` → `U2.`, `XU_SQR` → `U_SQR.`).
+3. Renames every internal subckt component reference and internal net by prepending the prefix (`R5`
+   inside the subckt → `U2.R5`; internal net `n001` → `U2.n001`).
+4. Maps subckt external port nets to the call-site nets (port `IN+` → call-site arg 1, etc.). The
+   literal nets `0` and `gnd` are normalized to `0` regardless of the namespace.
 5. Inlines all the resulting components into the parent schematic.
 
-Recursive subcircuits are supported (a subckt may instantiate other subckts). Self-recursion — a subckt calling itself, directly or transitively through any chain — is rejected with `ParseError`. Nested `.SUBCKT` definitions and unclosed `.SUBCKT` blocks are also rejected with `ParseError`.
+Recursive subcircuits are supported (a subckt may instantiate other subckts). Self-recursion — a
+subckt calling itself, directly or transitively through any chain — is rejected with `ParseError`.
+Nested `.SUBCKT` definitions and unclosed `.SUBCKT` blocks are also rejected with `ParseError`.
 
 ## Net naming
 
 - `0`, `gnd`, `GND` are normalized to net `"0"` and marked `is_ground=True`.
-- Net names are case-sensitive in IR; SPICE is traditionally case-insensitive, but LTspice preserves case. We match LTspice behavior.
-- Net names matching common power conventions (`vcc`, `vdd`, `vee`, `vss`, `+5V`, `-12V`, `+15V`, `-15V`, `V+`, `V-`) are auto-marked `is_power=True`. The user can override via a config flag.
+- Net names are case-sensitive in IR; SPICE is traditionally case-insensitive, but LTspice preserves
+  case. We match LTspice behavior.
+- Net names matching common power conventions (`vcc`, `vdd`, `vee`, `vss`, `+5V`, `-12V`, `+15V`,
+  `-15V`, `V+`, `V-`) are auto-marked `is_power=True`. The user can override via a config flag.
 
 ## Reference designators
 
-Every element gets the reference designator from the netlist verbatim (`R1`, `Q3`, `XU2`). For flattened subcircuits, references are prefixed with the call-site reference (e.g. `XU2.R5` becomes `U2.R5`).
+Every element gets the reference designator from the netlist verbatim (`R1`, `Q3`, `XU2`). For
+flattened subcircuits, references are prefixed with the call-site reference (e.g. `XU2.R5` becomes
+`U2.R5`).
 
 ## Comments and directives
 
 Lines starting with `*` are comments and discarded.
 
-Lines starting with `.` are directives. Recognized directives consumed by the parser (`.SUBCKT`, `.ENDS`, `.MODEL`, `.PARAM`, `.OPTIONS`). Unrecognized directives are appended verbatim to `Schematic.directives` for the emitter to write back.
+Lines starting with `.` are directives. Recognized directives consumed by the parser (`.SUBCKT`,
+`.ENDS`, `.MODEL`, `.PARAM`, `.OPTIONS`). Unrecognized directives are appended verbatim to
+`Schematic.directives` for the emitter to write back.
 
-Inline comments (`R1 1 2 10k ; this is a 10k resistor`) are preserved as a comment on the component if the IR ever needs them, but for v0.1 they are discarded.
+Inline comments (`R1 1 2 10k ; this is a 10k resistor`) are preserved as a comment on the component
+if the IR ever needs them, but for v0.1 they are discarded.
 
 ## Error handling
 
-The parser is strict by default. Malformed lines produce `ParseError` with line number and a clear message. A `--lenient` CLI flag can be added later to skip unparseable lines with a warning.
+The parser is strict by default. Malformed lines produce `ParseError` with line number and a clear
+message. A `--lenient` CLI flag can be added later to skip unparseable lines with a warning.
 
 ## Open questions
 
-- Should `.MODEL` lines be parsed into structured form, or kept as raw text? v0.1: raw text. The placer does not use models.
-- Should we round-trip arbitrary SPICE files exactly, or normalize them? v0.1: normalize. We promise structural equivalence, not byte-identical round-trip.
-- LTspice netlists generated from `.asc` files have specific formatting quirks (e.g. `XU1` for opamp instances). We support these but do not require them.
+- Should `.MODEL` lines be parsed into structured form, or kept as raw text? v0.1: raw text. The
+  placer does not use models.
+- Should we round-trip arbitrary SPICE files exactly, or normalize them? v0.1: normalize. We promise
+  structural equivalence, not byte-identical round-trip.
+- LTspice netlists generated from `.asc` files have specific formatting quirks (e.g. `XU1` for opamp
+  instances). We support these but do not require them.
