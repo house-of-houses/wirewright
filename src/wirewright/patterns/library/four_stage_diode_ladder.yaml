@@ -1,0 +1,74 @@
+name: four_stage_diode_ladder
+version: 1
+description: Differential input pair, three diode-connected NPN pairs and a common-base pickup pair
+priority: 350
+match:
+  components:
+    - {role: left0, symbol: npn}
+    - {role: right0, symbol: npn}
+    - {role: bridge0, symbol: cap}
+    - {role: left1, symbol: npn}
+    - {role: right1, symbol: npn}
+    - {role: bridge1, symbol: cap}
+    - {role: left2, symbol: npn}
+    - {role: right2, symbol: npn}
+    - {role: bridge2, symbol: cap}
+    - {role: left3, symbol: npn}
+    - {role: right3, symbol: npn}
+    - {role: bridge3, symbol: cap}
+    - {role: left4, symbol: npn}
+    - {role: right4, symbol: npn}
+  topology:
+    - left0.E == right0.E
+    - left0.B != right0.B
+    - left0.C == bridge0.1
+    - right0.C == bridge0.2
+    - left0.C == left1.E
+    - right0.C == right1.E
+    - bridge0.1 == left1.E
+    - bridge0.2 == right1.E
+    - left0.C != right0.C
+    - left1.C == bridge1.1
+    - right1.C == bridge1.2
+    - left1.C == left2.E
+    - right1.C == right2.E
+    - bridge1.1 == left2.E
+    - bridge1.2 == right2.E
+    - left1.C != right1.C
+    - left1.B == left1.C
+    - right1.B == right1.C
+    - left2.C == bridge2.1
+    - right2.C == bridge2.2
+    - left2.C == left3.E
+    - right2.C == right3.E
+    - bridge2.1 == left3.E
+    - bridge2.2 == right3.E
+    - left2.C != right2.C
+    - left2.B == left2.C
+    - right2.B == right2.C
+    - left3.C == bridge3.1
+    - right3.C == bridge3.2
+    - left3.C == left4.E
+    - right3.C == right4.E
+    - bridge3.1 == left4.E
+    - bridge3.2 == right4.E
+    - left3.C != right3.C
+    - left3.B == left3.C
+    - right3.B == right3.C
+    - left4.B == right4.B
+    - left4.C == right4.C
+placement:
+  left0: {dx: 128, dy: 992, orientation: R0}
+  right0: {dx: 672, dy: 992, orientation: M0}
+  bridge0: {dx: 368, dy: 944, orientation: R270}
+  left1: {dx: 128, dy: 768, orientation: R0}
+  right1: {dx: 672, dy: 768, orientation: M0}
+  bridge1: {dx: 368, dy: 720, orientation: R270}
+  left2: {dx: 128, dy: 544, orientation: R0}
+  right2: {dx: 672, dy: 544, orientation: M0}
+  bridge2: {dx: 368, dy: 496, orientation: R270}
+  left3: {dx: 128, dy: 320, orientation: R0}
+  right3: {dx: 672, dy: 320, orientation: M0}
+  bridge3: {dx: 368, dy: 272, orientation: R270}
+  left4: {dx: 128, dy: 96, orientation: R0}
+  right4: {dx: 672, dy: 96, orientation: M0}

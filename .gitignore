@@ -63,6 +63,8 @@ tests/fixtures/**/*.net
 tests/fixtures/**/*.asc
 !tests/fixtures/medium/3bute-pulse.net
 !tests/fixtures/medium/3bute-pulse-shorted.asc
+!tests/fixtures/hard/3bute-ladder.net
+!tests/fixtures/medium/3bute-release.net
 
 # Local render comparison output (tools/render_compare.py default dir)
 _cmp/

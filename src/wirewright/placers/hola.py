@@ -25,12 +25,12 @@ import subprocess
 import sys
 from typing import Any
 
-from wirewright.ir.model import Schematic
+from wirewright.ir.model import Orientation, Schematic
 from wirewright.ir.validate import LTSPICE_GRID, validate, validate_placed
 from wirewright.placers.base import Placer, PlacerEngineError, PlacerError
 from wirewright.routing.orthogonal import snap_to_grid
 from wirewright.routing.rails import RailMode, route_schematic
-from wirewright.symbols.builtin import drawing_bounds, symbol_geometry
+from wirewright.symbols.builtin import drawing_bounds
 
 
 def _biconnect_leaf_extras(nodes: list[str], edges: list[tuple[str, str]]) -> list[tuple[str, str]]:
@@ -151,17 +151,43 @@ class HolaPlacer(Placer):
 
         power_or_ground: set[str] = {n.name for n in out.nets if n.is_power or n.is_ground}
 
-        # Build the request payload for the subprocess.
-        nodes: list[dict[str, Any]] = []
+        pinned: dict[str, tuple[int, int, Orientation]] = (hints or {}).get("pinned") or {}
+        # Contract fixed components into a rigid rectangle for the unconstrained
+        # solver. Its edges represent every connection across the block boundary.
+        block = next((c.ref for c in out.components if c.ref in pinned), None)
+        bounds: dict[str, tuple[int, int, int, int]] = {}
+        node_for: dict[str, str] = {}
         for c in out.components:
-            c.orientation = "R0"
+            node = c.ref
+            if c.ref in pinned:
+                c.x, c.y, c.orientation = pinned[c.ref]
+                assert block is not None
+                node = block
+            else:
+                c.x, c.y, c.orientation = 0, 0, "R0"
+            node_for[c.ref] = node
             try:
-                x_min, y_min, x_max, y_max = drawing_bounds(c)
+                left, top, right, bottom = drawing_bounds(c)
             except KeyError as e:
                 raise PlacerError(f"Component {c.ref!r}: unknown symbol {c.symbol!r}") from e
-            width = max(x_max - x_min, LTSPICE_GRID)
-            height = max(y_max - y_min, LTSPICE_GRID)
-            nodes.append({"label": c.ref, "width": float(width), "height": float(height)})
+            if node in bounds:
+                x1, y1, x2, y2 = bounds[node]
+                left, top, right, bottom = (
+                    min(x1, left),
+                    min(y1, top),
+                    max(x2, right),
+                    max(y2, bottom),
+                )
+            bounds[node] = left, top, right, bottom
+
+        nodes = [
+            {
+                "label": ref,
+                "width": max(x2 - x1, LTSPICE_GRID),
+                "height": max(y2 - y1, LTSPICE_GRID),
+            }
+            for ref, (x1, y1, x2, y2) in bounds.items()
+        ]
 
         # Pairwise edges per non-power/ground net (deduplicated by component pair).
         net_to_refs: dict[str, list[str]] = {}
@@ -169,7 +195,7 @@ class HolaPlacer(Placer):
             for _pin_name, net_name in c.pins.items():
                 if net_name in power_or_ground:
                     continue
-                net_to_refs.setdefault(net_name, []).append(c.ref)
+                net_to_refs.setdefault(net_name, []).append(node_for[c.ref])
 
         edges: list[tuple[str, str]] = []
         seen_pairs: set[tuple[str, str]] = set()
@@ -186,7 +212,8 @@ class HolaPlacer(Placer):
 
         # HOLA aborts on disconnected graphs. Compute virtual edges between
         # disconnected components and append them.
-        edges.extend(_stitching_edges([c.ref for c in out.components], seen_pairs))
+        component_refs = list(bounds)
+        edges.extend(_stitching_edges(component_refs, seen_pairs))
 
         # Run the layout in a subprocess so HOLA's C++ asserts in faces.cpp
         # (and similar) don't kill the parent. On the planar-embedding abort
@@ -194,29 +221,30 @@ class HolaPlacer(Placer):
         # that chain articulation-point leaves — this fixes graphs where a
         # cut vertex carries 3+ leaves, without regressing simpler paths
         # where adding a leaf-chain edge would collapse the graph to K3.
-        component_refs = [c.ref for c in out.components]
-        try:
-            layout = _run_hola_subprocess(nodes, edges)
-        except PlacerEngineError as e:
-            if "identifyExternalFace" not in str(e):
-                raise
-            extras = _biconnect_leaf_extras(component_refs, edges)
-            if not extras:
-                raise
-            layout = _run_hola_subprocess(nodes, edges + extras)
+        if len(nodes) > 1:
+            try:
+                layout = _run_hola_subprocess(nodes, edges)
+            except PlacerEngineError as e:
+                if "identifyExternalFace" not in str(e):
+                    raise
+                extras = _biconnect_leaf_extras(component_refs, edges)
+                if not extras:
+                    raise
+                layout = _run_hola_subprocess(nodes, edges + extras)
 
-        for c in out.components:
-            node_layout = layout.get(c.ref)
-            if node_layout is None:
-                raise PlacerEngineError(f"hola subprocess did not place {c.ref!r}")
-            geo = symbol_geometry(c.symbol)
-            sx, sy = snap_to_grid(
-                (
-                    round(node_layout["left"]) - geo.bbox[0],
-                    round(node_layout["top"]) - geo.bbox[1],
+            offsets = {}
+            for ref, (left, top, _, _) in bounds.items():
+                if ref not in layout:
+                    raise PlacerEngineError(f"hola subprocess did not place {ref!r}")
+                offsets[ref] = snap_to_grid(
+                    (round(layout[ref]["left"]) - left, round(layout[ref]["top"]) - top)
                 )
-            )
-            c.x, c.y = sx, sy
+            # Translate the whole solution back into the caller's coordinate frame.
+            dx, dy = offsets[block] if block is not None else (0, 0)
+            for c in out.components:
+                if c.ref not in pinned:
+                    x, y = offsets[c.ref]
+                    c.x, c.y = x - dx, y - dy
 
         route_schematic(out, self.rails)
         validate_placed(out)

@@ -112,7 +112,10 @@ def parse_asc_text(text: str) -> Schematic:
                 continue
             body = " ".join(tokens[5:])
             if body.startswith("!"):
-                directives.append(body[1:])
+                directive = body[1:]
+                if directive.lower().startswith(".subckt "):
+                    directive = directive.replace(r"\n", "\n")
+                directives.append(directive)
             # Comments and free text dropped silently (no IR field in v0.1).
 
         else:
@@ -122,7 +125,10 @@ def parse_asc_text(text: str) -> Schematic:
             )
 
     for component in components:
-        if _strip_lib_folder(component.symbol) in {"npn", "pnp"} and component.spice_model is None:
+        if (
+            _strip_lib_folder(component.symbol) in {"npn", "pnp", "diode"}
+            and component.spice_model is None
+        ):
             component.spice_model, component.value = component.value, None
 
     sch = Schematic(

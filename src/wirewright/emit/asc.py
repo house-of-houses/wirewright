@@ -38,7 +38,8 @@ def emit_asc(schematic: Schematic, *, source: Schematic | None = None) -> str:
     lines.append("Version 4")
     directive_y = height - SHEET_MARGIN + 4 * LTSPICE_GRID
     if schematic.directives:
-        height = directive_y + 32 * (len(schematic.directives) - 1) + SHEET_MARGIN
+        rows = sum(len(d.splitlines()) for d in schematic.directives)
+        height = directive_y + 32 * (rows - 1) + SHEET_MARGIN
     lines.append(f"SHEET 1 {width} {height}")
 
     # Wires (deterministic order).
@@ -66,9 +67,9 @@ def emit_asc(schematic: Schematic, *, source: Schematic | None = None) -> str:
         if c.value:
             lines.append(f"SYMATTR Value {c.value}")
         if c.spice_model:
-            # The native BJT symbols append Value (default NPN/PNP) to the netlist.
+            # Native BJT and diode symbols append Value (default NPN/PNP/D) to the netlist.
             # A standalone SpiceModel would leave that extra model token in place.
-            attr = "Value" if c.symbol in {"npn", "pnp"} and not c.value else "SpiceModel"
+            attr = "Value" if c.symbol in {"npn", "pnp", "diode"} and not c.value else "SpiceModel"
             lines.append(f"SYMATTR {attr} {c.spice_model}")
         if c.spice_prefix and c.spice_prefix not in {"R", "C", "L", "V", "I", "D", "Q", "M"}:
             # Standard prefixes are inferred by LTspice from the symbol; emit
@@ -76,11 +77,14 @@ def emit_asc(schematic: Schematic, *, source: Schematic | None = None) -> str:
             lines.append(f"SYMATTR Prefix {c.spice_prefix}")
 
     # Directives and comments.
-    for i, directive in enumerate(schematic.directives):
+    y = directive_y
+    for directive in schematic.directives:
         kind = "!" if directive.startswith(".") else ";"
         body = directive.lstrip(". ;") if kind == "!" else directive
         text = directive if kind == "!" else body
-        lines.append(f"TEXT {SHEET_MARGIN} {directive_y + i * 32} Left 2 {kind}{text}")
+        asc_body = text.replace("\n", r"\n")
+        lines.append(f"TEXT {SHEET_MARGIN} {y} Left 2 {kind}{asc_body}")
+        y += 32 * len(text.splitlines())
 
     text = "\n".join(lines) + "\n"
     expected = source if source is not None else schematic

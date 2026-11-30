@@ -1,0 +1,43 @@
+name: delayed_envelope_release
+version: 1
+description: Diode-charged envelope with an RC-delayed comparator and NPN discharge sink
+priority: 300
+match:
+  components:
+    - {role: charge, symbol: res}
+    - {role: diode, symbol: diode}
+    - {role: storage, symbol: cap}
+    - {role: bleed, symbol: res}
+    - {role: hold_r, symbol: res}
+    - {role: hold_c, symbol: cap}
+    - {role: cmp, symbol: OpAmps/opamp2}
+    - {role: sink, symbol: npn}
+    - {role: sense, symbol: res}
+  topology:
+    - charge.1 == hold_r.1
+    - charge.2 == diode.A
+    - diode.K == storage.1
+    - diode.K == bleed.1
+    - diode.K == sink.C
+    - storage.1 == bleed.1
+    - storage.1 == sink.C
+    - bleed.1 == sink.C
+    - hold_r.2 == hold_c.1
+    - hold_r.2 == cmp.In-
+    - hold_c.1 == cmp.In-
+    - cmp.OUT == sink.B
+    - sink.E == sense.1
+    - storage.2 == GND
+    - hold_c.2 == GND
+    - bleed.2 == GND
+    - sense.2 == GND
+placement:
+  charge:  {dx: 64, dy: 96, orientation: R270}
+  diode:   {dx: 256, dy: 96, orientation: R270}
+  storage: {dx: 480, dy: 128, orientation: R0}
+  bleed:   {dx: 672, dy: 112, orientation: R0}
+  hold_r:  {dx: 64, dy: 384, orientation: R270}
+  hold_c:  {dx: 224, dy: 464, orientation: R0}
+  cmp:     {dx: 416, dy: 320, orientation: R0}
+  sink:    {dx: 768, dy: 336, orientation: R0}
+  sense:   {dx: 816, dy: 512, orientation: R0}

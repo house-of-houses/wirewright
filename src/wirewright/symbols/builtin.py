@@ -183,6 +183,7 @@ _REGISTRY: dict[str, SymbolGeometry] = {
         _SW,
     ]
 }
+_REGISTRY["OpAmps/opamp2"] = _OPAMP2
 
 
 def _assert_pin_offsets_grid_aligned() -> None:

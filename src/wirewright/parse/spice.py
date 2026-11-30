@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from wirewright.ir.model import Component, Net, Schematic
+from wirewright.symbols.builtin import symbol_geometry
 
 POWER_NET_PATTERNS = re.compile(
     r"^(vcc|vdd|vee|vss|v\+|v-|\+\d+v|-\d+v)$",
@@ -46,18 +47,17 @@ def parse_spice_text(text: str) -> Schematic:
     preprocessed = _preprocess(text)
     models, subckts = _collect_models_and_subckts(preprocessed)
 
-    inside_subckt = False
+    definition: list[str] = []
     for line_no, line in preprocessed:
         lower = line.lower()
         if lower.startswith(".subckt"):
-            inside_subckt = True
-            schematic.directives.append(line)
+            definition = [line]
             continue
-        if lower.startswith(".ends"):
-            inside_subckt = False
-            schematic.directives.append(line)
-            continue
-        if inside_subckt:
+        if definition:
+            definition.append(line)
+            if lower.startswith(".ends"):
+                schematic.directives.append("\n".join(definition))
+                definition = []
             continue
 
         if line.startswith("."):
@@ -473,6 +473,26 @@ def _handle_subckt_instance(
             f"ports {sub.ports!r}, got {len(call_site_nets)}: {call_site_nets!r}"
         )
 
+    # The exact native formal-pin signature opts into a single opamp2 symbol.
+    # Other five-terminal models retain their flattened layout.
+    pins = symbol_geometry("opamp2").pins
+    if [p.upper() for p in sub.ports] == [p.upper() for p in pins] and not any(
+        body[:1].upper() == "X" for _, body in sub.body_lines
+    ):
+        # LTspice prepends X to InstName when it writes the native netlist.
+        display_ref = ref[1:] if ref[:1].upper() == "X" else ref
+        schematic.components.append(
+            Component(
+                ref=display_ref,
+                symbol="OpAmps/opamp2",
+                value=sub.name,
+                spice_prefix="X",
+                pins=dict(zip(pins, call_site_nets, strict=True)),
+            )
+        )
+        for net in call_site_nets:
+            _record_net(nets_seen, net)
+        return
     port_map = dict(zip(sub.ports, call_site_nets, strict=True))
     namespace = ref[1:] + "." if ref[:1].upper() == "X" else ref + "."
     new_stack = (*_expansion_stack, subckt_name)
