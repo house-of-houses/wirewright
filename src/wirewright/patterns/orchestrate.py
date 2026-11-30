@@ -19,14 +19,16 @@ def matches_to_pinned_hints(
     list specifies role → ``(dx, dy, orientation)`` relative to the anchor.
     """
     pinned: dict[str, tuple[int, int, Orientation]] = {}
-    for i, match in enumerate(matches):
-        anchor_x = i * anchor_step
+    anchor_x = 0
+    for match in matches:
         anchor_y = 0
         for hint in match.placement:
             ref = match.role_to_ref.get(hint.role)
             if ref is None:
                 continue
             pinned[ref] = (anchor_x + hint.dx, anchor_y + hint.dy, hint.orientation)
+        rightmost = max((hint.dx for hint in match.placement), default=0)
+        anchor_x += max(anchor_step, rightmost + 4 * LTSPICE_GRID)
     return pinned
 
 

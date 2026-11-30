@@ -3,11 +3,9 @@
 Uses the ``hola_graph`` Python package (https://github.com/shakfu/hola-graph,
 the renamed ``pyhola``). HOLA does not have port constraints; we build one
 node per Component, one edge per non-power/ground net pair, run layout,
-then synthesize wires by routing pairwise between pin absolute positions
-via :func:`wirewright.routing.orthogonal.l_shape`.
+then route between the placed symbol pins on the shared LTspice grid.
 
-Power and ground nets are emitted as global rails (FLAGs at every connecting
-pin), not HOLA edges.
+Power and ground use the selected rail mode.
 
 The actual HOLA layout call runs in a subprocess (see
 ``_hola_subprocess.py``) so HOLA's C++ asserts (which abort the process)
@@ -30,9 +28,9 @@ from typing import Any
 from wirewright.ir.model import Schematic
 from wirewright.ir.validate import LTSPICE_GRID, validate, validate_placed
 from wirewright.placers.base import Placer, PlacerEngineError, PlacerError
-from wirewright.routing.orthogonal import route_avoiding, snap_to_grid
-from wirewright.routing.rails import RailMode, emit_power_ground_rails
-from wirewright.symbols.builtin import absolute_pin_position, symbol_geometry
+from wirewright.routing.orthogonal import snap_to_grid
+from wirewright.routing.rails import RailMode, route_schematic
+from wirewright.symbols.builtin import drawing_bounds, symbol_geometry
 
 
 def _biconnect_leaf_extras(nodes: list[str], edges: list[tuple[str, str]]) -> list[tuple[str, str]]:
@@ -156,11 +154,11 @@ class HolaPlacer(Placer):
         # Build the request payload for the subprocess.
         nodes: list[dict[str, Any]] = []
         for c in out.components:
+            c.orientation = "R0"
             try:
-                geo = symbol_geometry(c.symbol)
+                x_min, y_min, x_max, y_max = drawing_bounds(c)
             except KeyError as e:
                 raise PlacerError(f"Component {c.ref!r}: unknown symbol {c.symbol!r}") from e
-            x_min, y_min, x_max, y_max = geo.bbox
             width = max(x_max - x_min, LTSPICE_GRID)
             height = max(y_max - y_min, LTSPICE_GRID)
             nodes.append({"label": c.ref, "width": float(width), "height": float(height)})
@@ -219,60 +217,7 @@ class HolaPlacer(Placer):
                 )
             )
             c.x, c.y = sx, sy
-            c.orientation = "R0"
 
-        # Build obstacle bboxes for the obstacle-aware router (placed
-        # components in canvas coords). v0.1 assumes R0 orientation.
-        obstacles: list[tuple[int, int, int, int]] = []
-        for c in out.components:
-            assert c.x is not None and c.y is not None
-            geo = symbol_geometry(c.symbol)
-            obstacles.append(
-                (c.x + geo.bbox[0], c.y + geo.bbox[1], c.x + geo.bbox[2], c.y + geo.bbox[3])
-            )
-
-        # Precompute pin positions grouped by net so the router can avoid
-        # pins of OTHER nets as point obstacles (otherwise an L-bend
-        # corner can short two nets at a shared coordinate).
-        pins_by_net: dict[str, list[tuple[int, int]]] = {}
-        for c in out.components:
-            assert c.x is not None and c.y is not None
-            for pin_name, pn in c.pins.items():
-                pins_by_net.setdefault(pn, []).append(
-                    absolute_pin_position((c.x, c.y), c.symbol, pin_name, c.orientation)
-                )
-
-        # Synthesize wires: pick the L-bend orientation that crosses the
-        # fewest other component bodies. Skip self-loops.
-        out.wires = []
-        for net_name in net_to_refs:
-            pin_positions = pins_by_net.get(net_name, [])
-            if len({p for p in pin_positions}) < 2:
-                continue
-            other_pins: list[tuple[int, int]] = []
-            for other_net, pins in pins_by_net.items():
-                if other_net != net_name:
-                    other_pins.extend(pins)
-            wire_anchor = pin_positions[0]
-            for wire_target in pin_positions[1:]:
-                if wire_target == wire_anchor:
-                    continue
-                out.wires.extend(
-                    route_avoiding(
-                        wire_anchor,
-                        wire_target,
-                        obstacles,
-                        pin_obstacles=other_pins,
-                    )
-                )
-
-        # Power/ground rails (clustered by default; see RailMode docstring).
-        out.flags = []
-        rail_wires, rail_flags = emit_power_ground_rails(out, mode=self.rails)
-        out.wires.extend(rail_wires)
-        out.flags.extend(rail_flags)
-
-        out.wires = [w for w in out.wires if (w.x1, w.y1) != (w.x2, w.y2)]
-
+        route_schematic(out, self.rails)
         validate_placed(out)
         return out

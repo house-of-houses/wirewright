@@ -17,6 +17,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from wirewright.ir.model import Component
+
 
 @dataclass(frozen=True)
 class SymbolGeometry:
@@ -254,6 +256,23 @@ def rotate_offset(offset: tuple[int, int], orientation: str) -> tuple[int, int]:
             return (dy, dx)
         case _:
             raise ValueError(f"Unknown orientation: {orientation!r}")
+
+
+def symbol_bounds(
+    x: int, y: int, symbol: str, orientation: str, *, text_columns: int = 0
+) -> tuple[int, int, int, int]:
+    """Bounding box on the canvas after rotation about the symbol origin."""
+    left, top, right, bottom = symbol_geometry(symbol).bbox
+    right += 16 * text_columns
+    corners = [rotate_offset((dx, dy), orientation) for dx in (left, right) for dy in (top, bottom)]
+    xs, ys = zip(*corners, strict=True)
+    return x + min(xs), y + min(ys), x + max(xs), y + max(ys)
+
+
+def drawing_bounds(c: Component) -> tuple[int, int, int, int]:
+    """Allow a grid cell per displayed character beside the native symbol."""
+    columns = 1 + max(len(c.ref), len(c.value or c.spice_model or ""))
+    return symbol_bounds(c.x or 0, c.y or 0, c.symbol, c.orientation, text_columns=columns)
 
 
 def absolute_pin_position(

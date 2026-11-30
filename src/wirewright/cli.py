@@ -66,12 +66,12 @@ def demo(
     schematic = _build_demo_schematic()
     placer_obj = get_placer(placer, rails=cast(RailMode, rails))
     placed = placer_obj.place(schematic)
-    asc_text = emit_asc(placed)
-
     if output is None:
-        console.print(Panel.fit(asc_text, title=f"Demo .asc (placer: {placer})"))
+        console.print(
+            Panel.fit(emit_asc(placed, source=schematic), title=f"Demo .asc (placer: {placer})")
+        )
     else:
-        write_asc(placed, output)
+        write_asc(placed, output, source=schematic)
         console.print(f"[green]Wrote[/green] {output}")
 
 
@@ -126,7 +126,7 @@ def render(
         else:
             console.print("[yellow]No patterns matched in this netlist.[/yellow]")
     placed = placer_obj.place(schematic, hints=hints)
-    write_asc(placed, output)
+    write_asc(placed, output, source=schematic)
     console.print(
         f"[green]Rendered[/green] {netlist} → {output} "
         f"({len(placed.components)} components, {len(placed.wires)} wires)"

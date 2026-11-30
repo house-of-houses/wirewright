@@ -1,0 +1,11 @@
+* 3bute sheet 9, Q341 shaper. Layout-only extraction, with no coordinates.
+* RBUF enters from the saw buffer. COLLECTOR continues to U4A.
+.model 2N3906 PNP
+R330 RBUF BASE 100k
+C310 RBUF EDGE 22n
+R331 EDGE BASE 6.8k
+Q341 COLLECTOR BASE EMITTER 2N3906
+R334 VCC EMITTER 30k
+C362 EMITTER 0 1u
+R335 COLLECTOR FIVE 12k
+.end

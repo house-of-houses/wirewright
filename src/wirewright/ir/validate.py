@@ -119,17 +119,18 @@ def check_wires_induce_exact_nets(s: Schematic, *, strict: bool = False) -> None
 
     # Collect pins and flags as position → list[(net_name, label)].
     endpoints: dict[tuple[int, int], list[tuple[str, str]]] = {}
+    ground = {n.name for n in s.nets if n.is_ground}
     for c in s.components:
         if c.x is None or c.y is None:
             continue
         for pin_name, net_name in c.pins.items():
             try:
-                pos = absolute_pin_position(
-                    (c.x, c.y), c.symbol, pin_name, c.orientation
-                )
+                pos = absolute_pin_position((c.x, c.y), c.symbol, pin_name, c.orientation)
             except KeyError:
                 continue
-            endpoints.setdefault(pos, []).append((net_name, f"{c.ref}.{pin_name}"))
+            endpoints.setdefault(pos, []).append(
+                ("0" if net_name in ground else net_name, f"{c.ref}.{pin_name}")
+            )
     for fl in s.flags:
         endpoints.setdefault((fl.x, fl.y), []).append((fl.net, f"flag@({fl.x},{fl.y})"))
 
@@ -179,9 +180,7 @@ def check_wires_induce_exact_nets(s: Schematic, *, strict: bool = False) -> None
             for n, lbl in items:
                 by_net.setdefault(n, []).append(lbl)
             parts = "; ".join(f"{n!r}=[{','.join(ls)}]" for n, ls in by_net.items())
-            msg = (
-                f"Wires short multiple nets at wire class rooted at {root}: {parts}"
-            )
+            msg = f"Wires short multiple nets at wire class rooted at {root}: {parts}"
             if strict:
                 raise ValidationError(msg)
             logger.warning("validate_placed: %s", msg)
@@ -189,28 +188,16 @@ def check_wires_induce_exact_nets(s: Schematic, *, strict: bool = False) -> None
 
 def _check_no_overlap(s: Schematic) -> None:
     """Reject any pair of components whose oriented bounding boxes overlap."""
-    from wirewright.symbols.builtin import rotate_offset, symbol_geometry
+    from wirewright.symbols.builtin import symbol_bounds
 
     placed: list[tuple[str, tuple[int, int, int, int]]] = []
     for c in s.components:
         if c.x is None or c.y is None:
             continue
         try:
-            geo = symbol_geometry(c.symbol)
+            bbox = symbol_bounds(c.x, c.y, c.symbol, c.orientation)
         except KeyError:
             continue  # unknown symbol — caught elsewhere
-        x1, y1, x2, y2 = geo.bbox
-        # Rotate the four bbox corners around the symbol origin and re-min/re-max
-        # to handle non-R0 orientations (including the four mirror variants).
-        corners = [
-            rotate_offset((x1, y1), c.orientation),
-            rotate_offset((x2, y1), c.orientation),
-            rotate_offset((x1, y2), c.orientation),
-            rotate_offset((x2, y2), c.orientation),
-        ]
-        rxs = [p[0] for p in corners]
-        rys = [p[1] for p in corners]
-        bbox = (c.x + min(rxs), c.y + min(rys), c.x + max(rxs), c.y + max(rys))
         placed.append((c.ref, bbox))
 
     for i, (ref_a, a) in enumerate(placed):

@@ -15,6 +15,8 @@ tests/integration/test_round_trip.py):
 from __future__ import annotations
 
 import warnings
+from bisect import bisect_left, bisect_right
+from collections import defaultdict
 from pathlib import Path
 from typing import cast, get_args
 
@@ -119,6 +121,10 @@ def parse_asc_text(text: str) -> Schematic:
                 stacklevel=2,
             )
 
+    for component in components:
+        if _strip_lib_folder(component.symbol) in {"npn", "pnp"} and component.spice_model is None:
+            component.spice_model, component.value = component.value, None
+
     sch = Schematic(
         components=components,
         nets=[],
@@ -157,33 +163,6 @@ class _UnionFind:
             self._parent[ra] = rb
 
 
-_LATTICE_LIMIT = 1024
-
-
-def _wire_lattice_points(w: Wire) -> list[tuple[int, int]]:
-    """All grid-aligned points on the wire segment, including both endpoints."""
-    from wirewright.ir.validate import LTSPICE_GRID
-
-    pts: list[tuple[int, int]] = []
-    if w.x1 == w.x2:
-        ys = sorted([w.y1, w.y2])
-        y = ys[0]
-        while y <= ys[1]:
-            pts.append((w.x1, y))
-            y += LTSPICE_GRID
-            if len(pts) > _LATTICE_LIMIT:
-                raise AscParseError(f"wire {w} spans more than {_LATTICE_LIMIT} grid units")
-    else:  # y1 == y2 (axis-aligned by Wire.__post_init__)
-        xs = sorted([w.x1, w.x2])
-        x = xs[0]
-        while x <= xs[1]:
-            pts.append((x, w.y1))
-            x += LTSPICE_GRID
-            if len(pts) > _LATTICE_LIMIT:
-                raise AscParseError(f"wire {w} spans more than {_LATTICE_LIMIT} grid units")
-    return pts
-
-
 def _strip_lib_folder(symbol: str) -> str:
     """Strip leading library folder prefix (e.g. 'OpAmps/opamp2' → 'opamp2')."""
     return symbol.rsplit("/", 1)[-1]
@@ -214,11 +193,23 @@ def _recover_nets(sch: Schematic) -> None:
     contacts.update((flag.x, flag.y) for flag in sch.flags)
     for w in sch.wires:
         contacts.update(((w.x1, w.y1), (w.x2, w.y2)))
+    rows: dict[int, list[int]] = defaultdict(list)
+    columns: dict[int, list[int]] = defaultdict(list)
+    for x, y in sorted(contacts):
+        rows[y].append(x)
+        columns[x].append(y)
     for w in sch.wires:
-        pts = _wire_lattice_points(w)
-        for q in pts[1:]:
-            if q in contacts:
-                uf.union(pts[0], q)
+        start = (w.x1, w.y1)
+        if w.x1 == w.x2:
+            lo, hi = sorted((w.y1, w.y2))
+            ys = columns[w.x1]
+            for y in ys[bisect_left(ys, lo) : bisect_right(ys, hi)]:
+                uf.union(start, (w.x1, y))
+        else:
+            lo, hi = sorted((w.x1, w.x2))
+            xs = rows[w.y1]
+            for x in xs[bisect_left(xs, lo) : bisect_right(xs, hi)]:
+                uf.union(start, (x, w.y1))
 
     for fl in sch.flags:
         uf.find((fl.x, fl.y))
@@ -238,6 +229,7 @@ def _recover_nets(sch: Schematic) -> None:
 
     synthetic_counter = 0
     root_to_synthetic: dict[tuple[int, int], str] = {}
+    explicit_names = {f.net for f in sch.flags}
 
     def name_for(pos: tuple[int, int]) -> str:
         nonlocal synthetic_counter
@@ -246,6 +238,8 @@ def _recover_nets(sch: Schematic) -> None:
             return name_for_root[root]
         if root not in root_to_synthetic:
             synthetic_counter += 1
+            while f"n{synthetic_counter}" in explicit_names:
+                synthetic_counter += 1
             root_to_synthetic[root] = f"n{synthetic_counter}"
         return root_to_synthetic[root]
 

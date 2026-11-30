@@ -139,6 +139,21 @@ def test_conflicting_flag_names_warn_first_wins() -> None:
     assert any("alpha" in str(rec.message) and "beta" in str(rec.message) for rec in w)
 
 
+def test_unwired_pin_cannot_acquire_a_disconnected_n1_label() -> None:
+    asc = "Version 4\nFLAG 80 160 n1\nSYMBOL res 64 64 R0\nSYMATTR InstName R1\n"
+    pins = parse_asc_text(asc).component_by_ref("R1").pins
+    assert pins["2"] == "n1"
+    assert pins["1"] != pins["2"]
+
+
+def test_long_wire_recovers_only_its_actual_contacts() -> None:
+    asc = (
+        "Version 4\nWIRE 0 80 32000 80\nFLAG 32000 80 bus\n"
+        "SYMBOL res 64 64 R0\nSYMATTR InstName R1\n"
+    )
+    assert parse_asc_text(asc).component_by_ref("R1").pins["1"] == "bus"
+
+
 def test_crossing_needs_a_junction_to_join_wires() -> None:
     header = "Version 4\nSHEET 1 880 680\n"
     body = (

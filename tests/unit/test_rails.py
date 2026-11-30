@@ -47,6 +47,19 @@ def test_emit_rails_no_components_returns_empty() -> None:
     assert flags == []
 
 
+def test_ground_alias_uses_zero_and_clears_off_grid_body_extent() -> None:
+    from wirewright.emit.asc import emit_asc
+    from wirewright.parse.ltspice_asc import parse_asc_text
+    from wirewright.placers import get_placer
+
+    sch = Schematic(
+        components=[Component("C1", "polcap", pins={"1": "in", "2": "return"})],
+        nets=[Net("in"), Net("return", is_ground=True)],
+    )
+    placed = get_placer("naive").place(sch)
+    assert parse_asc_text(emit_asc(placed)).component_by_ref("C1").pins["2"] == "0"
+
+
 def test_emit_rails_no_ground_or_power_returns_empty() -> None:
     sch = Schematic(
         components=[

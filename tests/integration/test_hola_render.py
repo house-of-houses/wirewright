@@ -30,10 +30,8 @@ from wirewright.placers.hola import HolaPlacer
 def test_hola_renders_canonical_fixture(fixture_relpath: str) -> None:
     """Phase 4 DoD: each canonical fixture renders to a valid placed Schematic
     (or raises PlacerEngineError for non-planar circuits — known v0.1 HOLA
-    limitation, the assertion-failure-in-faces.cpp case). Strict connectivity
-    is NOT checked for HOLA; bare HOLA placement + naive pairwise L-shape
-    routing produces wire overlaps even on tiny fixtures because HOLA has no
-    port-side awareness. v0.2 may explore libdialect's port-aware variant.
+    limitation, the assertion-failure-in-faces.cpp case). Emission checks
+    the recovered pin groups and labels against the original netlist.
     """
     from wirewright.placers.base import PlacerEngineError
 
@@ -52,6 +50,6 @@ def test_hola_renders_canonical_fixture(fixture_relpath: str) -> None:
     assert placed.is_placed
     assert {c.ref for c in placed.components} == {c.ref for c in parsed_input.components}
 
-    asc_text = emit_asc(placed)
+    asc_text = emit_asc(placed, source=parsed_input)
     reparsed = parse_asc_text(asc_text)
     assert {c.ref for c in reparsed.components} == {c.ref for c in placed.components}

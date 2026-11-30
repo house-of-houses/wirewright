@@ -1,0 +1,32 @@
+name: pnp_pulse_shaper
+version: 1
+description: Parallel resistive and series RC input paths driving a PNP pulse shaper
+priority: 250
+match:
+  components:
+    - {role: dc, symbol: res}
+    - {role: coupling, symbol: cap}
+    - {role: series, symbol: res}
+    - {role: q, symbol: pnp}
+    - {role: bias, symbol: res}
+    - {role: bypass, symbol: cap}
+    - {role: load, symbol: res}
+  topology:
+    - dc.1 == coupling.1
+    - coupling.2 == series.1
+    - dc.2 == series.2
+    - dc.2 == q.B
+    - series.2 == q.B
+    - q.E == bias.2
+    - q.E == bypass.1
+    - bias.2 == bypass.1
+    - bypass.2 == GND
+    - q.C == load.1
+placement:
+  dc:       {dx: 144, dy: 144, orientation: R270}
+  coupling: {dx: 80,  dy: 304, orientation: R270}
+  series:   {dx: 240, dy: 304, orientation: R270}
+  q:        {dx: 448, dy: 336, orientation: M180}
+  bias:     {dx: 496, dy: 48,  orientation: R0}
+  bypass:   {dx: 672, dy: 160, orientation: R0}
+  load:     {dx: 496, dy: 416, orientation: R0}

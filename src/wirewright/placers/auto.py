@@ -31,6 +31,9 @@ class AutoPlacer(Placer):
     ) -> Schematic:
         from wirewright.placers.hola import HolaPlacer
 
+        pinned = (hints or {}).get("pinned")
+        if pinned and all(c.ref in pinned for c in schematic.components):
+            return NaivePlacer(rails=self.rails).place(schematic, hints=hints)
         try:
             return HolaPlacer(rails=self.rails).place(schematic, hints=hints)
         except PlacerEngineError:

@@ -1,13 +1,21 @@
-"""End-to-end round-trip: synthetic IR → .asc → IR.
-
-Pure synthetic data; no fixture dependencies.
-"""
+"""Round-trip synthetic circuits and the seven-part 3bute pulse shaper through ASC."""
 
 from __future__ import annotations
 
-from wirewright.emit.asc import emit_asc
+from dataclasses import replace
+from pathlib import Path
+
+import pytest
+
+from wirewright.emit.asc import emit_asc, write_asc
 from wirewright.ir.model import Component, Flag, Net, Schematic, Wire
-from wirewright.parse.ltspice_asc import parse_asc_text
+from wirewright.ir.validate import ValidationError
+from wirewright.parse.ltspice_asc import parse_asc_file, parse_asc_text
+from wirewright.parse.spice import parse_spice_file
+from wirewright.patterns.orchestrate import build_hints_from_patterns, matches_to_pinned_hints
+from wirewright.placers import get_placer
+from wirewright.routing.rails import RailMode
+from wirewright.symbols import absolute_pin_position
 
 
 def _flagged_two_resistor_schematic() -> Schematic:
@@ -228,3 +236,133 @@ def test_round_trip_preserves_nonstandard_spice_prefix() -> None:
     original.component_by_ref("R1").spice_prefix = "B"
     parsed = parse_asc_text(emit_asc(original))
     assert parsed.component_by_ref("R1").spice_prefix == "B"
+
+
+PULSE = Path(__file__).parents[1] / "fixtures/medium/3bute-pulse.net"
+PORTS = {"RBUF", "COLLECTOR", "VCC", "FIVE", "0"}
+
+
+@pytest.mark.parametrize("placer", ["hola", "naive"])
+@pytest.mark.parametrize("rails", ["clustered", "global", "scattered"])
+def test_pulse_shaper_render(placer: str, rails: RailMode, tmp_path: Path) -> None:
+    source = parse_spice_file(PULSE)
+    path = tmp_path / f"{placer}.asc"
+    write_asc(get_placer(placer, rails=rails).place(source), path, source=source)
+    actual = parse_asc_file(path)
+    before, after = _connectivity_signature(source), _connectivity_signature(actual)
+    assert set(after.values()) == set(before.values())
+    assert {flag.net for flag in actual.flags} >= PORTS
+    assert {port: after[port] for port in PORTS} == {port: before[port] for port in PORTS}
+    assert actual.directives == source.directives
+    assert {(c.ref, c.symbol, c.value, c.spice_model) for c in actual.components} == {
+        (c.ref, c.symbol, c.value, c.spice_model) for c in source.components
+    }
+
+
+@pytest.mark.parametrize("fault", ["cut", "bridge", "baseline"])
+def test_emitter_rejects_changed_pulse_connectivity(fault: str, tmp_path: Path) -> None:
+    source = parse_spice_file(PULSE)
+    if fault == "baseline":
+        # Recheck the original HOLA geometry against the source pin assignments.
+        placed = parse_asc_file(PULSE.with_name("3bute-pulse-shorted.asc"))
+        placed.nets = source.nets
+        for c in placed.components:
+            c.pins = source.component_by_ref(c.ref).pins
+    else:
+        placed = get_placer("naive").place(source)
+        if fault == "cut":
+            resistor = placed.component_by_ref("R330")
+            assert resistor.x is not None and resistor.y is not None
+            pin = absolute_pin_position((resistor.x, resistor.y), "res", "1", resistor.orientation)
+            placed.wires = [w for w in placed.wires if pin not in ((w.x1, w.y1), (w.x2, w.y2))]
+        else:
+            q = placed.component_by_ref("Q341")
+            assert q.x is not None and q.y is not None
+            collector, emitter = (
+                absolute_pin_position((q.x, q.y), q.symbol, pin, q.orientation)
+                for pin in ("C", "E")
+            )
+            placed.wires.append(Wire(*collector, *emitter))
+    path = tmp_path / "output.asc"
+    path.write_text("previous drawing")
+    with pytest.raises(ValidationError, match=r"RBUF|COLLECTOR|EMITTER"):
+        write_asc(placed, path)
+    assert path.read_text() == "previous drawing"
+
+
+@pytest.mark.parametrize("placer", ["auto", "naive"])
+def test_pulse_layout_hints_follow_the_two_input_paths(placer: str) -> None:
+    source = parse_spice_file(PULSE)
+    hints = build_hints_from_patterns(source)
+    assert [m.pattern_name for m in hints["_matches"]] == ["pnp_pulse_shaper"]
+    placed = get_placer(placer).place(source, hints=hints)
+    actual = parse_asc_text(emit_asc(placed))
+    assert _connectivity_signature(source) == _connectivity_signature(actual)
+    c, r, q = (actual.component_by_ref(ref) for ref in ("C310", "R331", "Q341"))
+    assert c.x is not None and r.x is not None and q.x is not None
+    assert c.x < r.x < q.x
+    assert c.y == r.y
+    assert c.orientation == r.orientation == "R270"
+    assert q.y is not None
+    collector = absolute_pin_position((q.x, q.y), q.symbol, "C", q.orientation)
+    labels = {flag.net: flag for flag in actual.flags}
+    assert labels["COLLECTOR"].x > collector[0]
+    assert labels["RBUF"].x < c.x
+
+
+def test_repeated_pulse_layouts_have_separate_space() -> None:
+    (match,) = build_hints_from_patterns(parse_spice_file(PULSE))["_matches"]
+    second = replace(match, role_to_ref={k: v + "b" for k, v in match.role_to_ref.items()})
+    positions = matches_to_pinned_hints([match, second])
+    assert max(positions[ref][0] for ref in match.role_to_ref.values()) < min(
+        positions[ref][0] for ref in second.role_to_ref.values()
+    )
+
+
+@pytest.mark.parametrize("placer", ["hola", "naive"])
+def test_pulse_signal_labels_clear_symbol_bodies(placer: str) -> None:
+    from wirewright.symbols.builtin import symbol_geometry
+
+    placed = get_placer(placer).place(parse_spice_file(PULSE))
+    for c in placed.components:
+        assert c.x is not None and c.y is not None
+        left, top, right, bottom = symbol_geometry(c.symbol).bbox
+        for f in placed.flags:
+            assert not (c.x + left <= f.x <= c.x + right and c.y + top <= f.y <= c.y + bottom)
+
+
+def test_directives_clear_the_ground_symbol() -> None:
+    placed = get_placer("hola").place(parse_spice_file(PULSE))
+    first = next(line for line in emit_asc(placed).splitlines() if line.startswith("TEXT "))
+    assert int(first.split()[2]) >= max(f.y for f in placed.flags) + 32
+
+
+def test_hola_keeps_wires_out_of_q341_text_windows() -> None:
+    placed = get_placer("hola").place(parse_spice_file(PULSE))
+    q = placed.component_by_ref("Q341")
+    assert q.x is not None and q.y is not None
+    # The native PNP symbol places its reference and value at offsets (84,32) and (84,68).
+    for dy, length in [(32, 4), (68, 6)]:
+        left, right = q.x + 84, q.x + 84 + 12 * length
+        assert not any(
+            min(w.x1, w.x2) <= right
+            and max(w.x1, w.x2) >= left
+            and min(w.y1, w.y2) <= q.y + dy <= max(w.y1, w.y2)
+            for w in placed.wires
+        )
+
+
+def test_pulse_bjt_overrides_the_native_symbol_default_model() -> None:
+    placed = get_placer("naive").place(parse_spice_file(PULSE))
+    asc = emit_asc(placed)
+    attrs = asc.split("SYMATTR InstName Q341\n", 1)[1].split("SYMBOL ", 1)[0]
+    assert attrs.splitlines() == ["SYMATTR Value 2N3906"]
+    assert parse_asc_text(asc).component_by_ref("Q341").spice_model == "2N3906"
+
+
+def test_render_checks_ports_against_input_even_if_placer_omits_one(tmp_path: Path) -> None:
+    source = parse_spice_file(PULSE)
+    placed = get_placer("naive").place(source)
+    placed.flags = [f for f in placed.flags if f.net != "FIVE"]
+    with pytest.raises(ValidationError, match="FIVE"):
+        write_asc(placed, tmp_path / "bad.asc", source=source)

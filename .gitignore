@@ -58,10 +58,11 @@ tools/elk-bridge/package-lock.json
 *.net~
 *.asc~
 
-# Test fixtures — netlists and hand-drawn schematics are local-only.
-# READMEs in each tier directory remain tracked.
+# Local comparison fixtures. Track the self-contained 3bute regression and its failing render.
 tests/fixtures/**/*.net
 tests/fixtures/**/*.asc
+!tests/fixtures/medium/3bute-pulse.net
+!tests/fixtures/medium/3bute-pulse-shorted.asc
 
 # Local render comparison output (tools/render_compare.py default dir)
 _cmp/
